@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WASM_BINDGEN_BIN, WASM_BINDGEN_VERSION } from './bootstrap-wasm.mjs';
@@ -7,7 +8,7 @@ import { resolveRustToolchain } from './rust-toolchain.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST = path.join(ROOT, 'crates', 'openview-wasm', 'Cargo.toml');
-const TARGET_DIR = path.join(ROOT, 'target');
+const TARGET_DIR = process.env.CARGO_TARGET_DIR || path.join(os.tmpdir(), 'openview-cargo-target');
 const WASM_OUTPUT = path.join(TARGET_DIR, 'wasm32-unknown-unknown', 'release', 'openview_wasm.wasm');
 const WEB_OUT_DIR = path.join(ROOT, 'packages', 'script-runtime', 'src', 'wasm-pkg');
 const NODE_OUT_DIR = path.join(ROOT, 'apps', 'server', 'src', 'wasm-pkg');
