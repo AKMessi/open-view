@@ -9,6 +9,7 @@ interface SymbolSearchModalProps {
   initialQuery?: string;
   client: MarketClient;
   watchlistIds: readonly string[];
+  activeWatchlistName?: string;
   spreadAlignment?: SpreadAlignmentMode;
   onChangeSpreadAlignment?: (mode: SpreadAlignmentMode) => void;
   onToggleWatchlist: (symbolId: string) => void;
@@ -79,6 +80,7 @@ export function SymbolSearchModal({
   initialQuery = '',
   client,
   watchlistIds,
+  activeWatchlistName,
   spreadAlignment = 'ffill',
   onChangeSpreadAlignment,
   onToggleWatchlist,
@@ -284,7 +286,11 @@ export function SymbolSearchModal({
                         e.stopPropagation();
                         onToggleWatchlist(sym.id);
                       }}
-                      title={inWl ? 'Remove from Watchlist' : 'Add to Watchlist'}
+                      title={
+                        inWl
+                          ? `Remove from ${activeWatchlistName ?? 'Watchlist'}`
+                          : `Add to ${activeWatchlistName ?? 'Watchlist'}`
+                      }
                       className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition ${
                         inWl
                           ? 'border-[#089981]/50 bg-[#089981]/20 text-[#089981]'

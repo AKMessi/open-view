@@ -7,7 +7,6 @@ import {
   type SpreadAlignmentMode,
 } from '@openview/chart-types';
 import {
-  DEFAULT_WATCHLIST_IDS,
   findSymbolById,
   parseCsvBars,
   parseParquetBars,
@@ -27,6 +26,8 @@ import type {
   QuoteTick,
   Resolution,
   SymbolInfo,
+  WatchlistCollection,
+  WatchlistColor,
   WorkspaceSnapshot,
 } from '@openview/protocol';
 import { MasterReplayClock, type ReplaySnapshot } from '@openview/replay-engine';
@@ -39,6 +40,17 @@ import { DomLadderPanel } from './panels/DomLadderPanel.tsx';
 import { ObjectTreePanel } from './panels/ObjectTreePanel.tsx';
 import { OrderTicketPanel } from './panels/OrderTicketPanel.tsx';
 import { WatchlistPanel } from './panels/WatchlistPanel.tsx';
+import {
+  createDefaultWatchlists,
+  createWatchlist,
+  deleteWatchlist,
+  duplicateWatchlist,
+  hydrateWatchlists,
+  moveSymbolInWatchlist,
+  renameWatchlist,
+  setWatchlistColor,
+  toggleSymbolInWatchlist,
+} from './panels/watchlist-state.ts';
 import {
   MarketClient,
   type AlertTriggerEventClient,
@@ -187,7 +199,8 @@ export function App() {
   });
   const [telemetry, setTelemetry] = useState<FrameTelemetry | null>(null);
   const [quotes, setQuotes] = useState<Record<string, QuoteTick>>({});
-  const [watchlist, setWatchlist] = useState<string[]>(() => [...DEFAULT_WATCHLIST_IDS]);
+  const [watchlists, setWatchlists] = useState<WatchlistCollection[]>(() => createDefaultWatchlists());
+  const [activeWatchlistId, setActiveWatchlistId] = useState<string>('wl-main');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchSeed, setSearchSeed] = useState('');
   const [vaultOpen, setVaultOpen] = useState(false);
@@ -205,6 +218,10 @@ export function App() {
   const [drawRev, setDrawRev] = useState(0);
 
   const activeTile = tiles.find((t) => t.id === activeTileId) ?? tiles[0]!;
+  const activeWatchlist =
+    watchlists.find((w) => w.id === activeWatchlistId) ?? watchlists[0]!;
+  const activeWatchlistSymbols = activeWatchlist.symbols;
+  const activeWatchlistSymbolsKey = activeWatchlistSymbols.join('|');
   const layoutSpec = LAYOUTS.find((l) => l.id === layoutGrid) ?? LAYOUTS[0]!;
   needsLiveBarStateRef.current =
     bottomDrawer === 'options' ||
@@ -257,8 +274,10 @@ export function App() {
       if (ws.drawings.length > 0) {
         drawingManagerRef.current.loadDrawings(ws.drawings);
       }
-      if (ws.watchlist && ws.watchlist.length > 0) {
-        setWatchlist(ws.watchlist);
+      if ((ws.watchlists && ws.watchlists.length > 0) || (ws.watchlist && ws.watchlist.length > 0)) {
+        const hydrated = hydrateWatchlists(ws);
+        setWatchlists(hydrated.watchlists);
+        setActiveWatchlistId(hydrated.activeWatchlistId);
       }
     });
   }, []);
@@ -277,18 +296,52 @@ export function App() {
         syncTime: false,
         tiles,
         drawings: drawingManagerRef.current.getAllDrawings(),
-        watchlist,
+        watchlist: activeWatchlistSymbols,
+        watchlists,
+        activeWatchlistId: activeWatchlist.id,
       };
       void saveWorkspaceLocal(snapshot);
       void clientRef.current?.syncWorkspaceToBridge(snapshot);
     }, 350);
     return () => window.clearTimeout(timer);
-  }, [tiles, layoutGrid, syncCrosshair, syncInterval, theme, drawRev, watchlist]);
+  }, [tiles, layoutGrid, syncCrosshair, syncInterval, theme, drawRev, watchlists, activeWatchlist.id, activeWatchlistSymbols]);
 
   const toggleWatchlistSymbol = (symbolId: string) => {
-    setWatchlist((prev) =>
-      prev.includes(symbolId) ? prev.filter((id) => id !== symbolId) : [...prev, symbolId],
+    setWatchlists((prev) => toggleSymbolInWatchlist(prev, activeWatchlist.id, symbolId));
+  };
+
+  const handleCreateWatchlist = (name: string, color: WatchlistColor) => {
+    const { watchlists: next, created } = createWatchlist(watchlists, name, color, []);
+    setWatchlists(next);
+    setActiveWatchlistId(created.id);
+  };
+
+  const handleRenameWatchlist = (id: string, nextName: string, color?: WatchlistColor) => {
+    setWatchlists((prev) => {
+      let updated = renameWatchlist(prev, id, nextName);
+      if (color) updated = setWatchlistColor(updated, id, color);
+      return updated;
+    });
+  };
+
+  const handleDuplicateWatchlist = (id: string) => {
+    const { watchlists: next, created } = duplicateWatchlist(watchlists, id);
+    setWatchlists(next);
+    if (created) setActiveWatchlistId(created.id);
+  };
+
+  const handleDeleteWatchlist = (id: string) => {
+    const { watchlists: next, activeWatchlistId: nextActive } = deleteWatchlist(
+      watchlists,
+      id,
+      activeWatchlist.id,
     );
+    setWatchlists(next);
+    setActiveWatchlistId(nextActive);
+  };
+
+  const handleMoveWatchlistSymbol = (symbolId: string, delta: -1 | 1) => {
+    setWatchlists((prev) => moveSymbolInWatchlist(prev, activeWatchlist.id, symbolId, delta));
   };
 
   useEffect(() => {
@@ -323,14 +376,15 @@ export function App() {
     };
   }, []);
 
-  // Re-subscribe live Watchlist quotes seamlessly whenever symbols are added/removed (zero WS reconnect!)
+  // Re-subscribe live Watchlist quotes seamlessly whenever active watchlist or symbols change (zero WS reconnect!)
   useEffect(() => {
     const client = clientRef.current;
-    if (!client || bridge.mode === 'connecting' || watchlist.length === 0) return;
-    return client.subscribeQuotes(watchlist, (q) => {
+    if (!client || bridge.mode === 'connecting' || activeWatchlistSymbols.length === 0) return;
+    return client.subscribeQuotes(activeWatchlistSymbols, (q) => {
       quoteBufferRef.current[q.symbol] = q;
     });
-  }, [watchlist, bridge.mode]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeWatchlistSymbolsKey, bridge.mode]);
 
   const updateActiveTile = (patch: Partial<ChartTileState>, applyToAll = false) => {
     setTiles((prev) =>
@@ -1055,17 +1109,24 @@ export function App() {
 
         {rightTab === 'watchlist' && (
           <WatchlistPanel
-            symbolIds={watchlist}
+            watchlists={watchlists}
+            activeWatchlistId={activeWatchlist.id}
             activeSymbolId={activeTile.symbol}
             quotes={quotes}
             isDark={isDark}
-            onSelect={(sym) => {
+            onSelectSymbol={(sym) => {
               setLocalFileOverride(null);
               setStress250k(false);
               if (replaySnap.active) replayClockRef.current.stop();
               updateActiveTile({ symbol: sym.id });
             }}
-            onRemove={(symId) => toggleWatchlistSymbol(symId)}
+            onSelectWatchlist={setActiveWatchlistId}
+            onCreateWatchlist={handleCreateWatchlist}
+            onRenameWatchlist={handleRenameWatchlist}
+            onDuplicateWatchlist={handleDuplicateWatchlist}
+            onDeleteWatchlist={handleDeleteWatchlist}
+            onRemoveSymbol={(symId) => toggleWatchlistSymbol(symId)}
+            onMoveSymbol={handleMoveWatchlistSymbol}
             onOpenSearch={() => {
               setSearchSeed('');
               setSearchOpen(true);
@@ -1087,7 +1148,8 @@ export function App() {
         open={searchOpen}
         initialQuery={searchSeed}
         client={clientRef.current!}
-        watchlistIds={watchlist}
+        watchlistIds={activeWatchlistSymbols}
+        activeWatchlistName={activeWatchlist.name}
         spreadAlignment={spreadAlignment}
         onChangeSpreadAlignment={setSpreadAlignment}
         onToggleWatchlist={toggleWatchlistSymbol}

@@ -32,6 +32,15 @@ export interface ChartTileState {
   useFuturesVolumeProxy: boolean;
 }
 
+export type WatchlistColor = 'blue' | 'emerald' | 'amber' | 'rose' | 'violet' | 'cyan';
+
+export interface WatchlistCollection {
+  id: string;
+  name: string;
+  color?: WatchlistColor;
+  symbols: string[];
+}
+
 export interface WorkspaceSnapshot {
   id: string;
   name: string;
@@ -44,5 +53,9 @@ export interface WorkspaceSnapshot {
   syncTime: boolean;
   tiles: ChartTileState[];
   drawings: DrawingEntity[];
+  /** Legacy single-watchlist field kept for backward compatibility */
   watchlist?: string[];
+  /** Unlimited named watchlists (zero paywall) */
+  watchlists?: WatchlistCollection[];
+  activeWatchlistId?: string;
 }
